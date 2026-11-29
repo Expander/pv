@@ -30,6 +30,7 @@ double lambda(double s, double x, double y) noexcept
    return l*l - 4*x*y;
 }
 
+/// Re[B0(s,0,y,q)
 double reb0_x0(double s, double y, double q) noexcept
 {
    if (y == 0)
@@ -55,7 +56,7 @@ double reb0_x0(double s, double y, double q) noexcept
       return 1 - std::log(std::abs(y/q)) + sum;
    }
 
-   // |y/s| klein: Darstellung über H_R(y/s).
+   // |y/s| klein: Darstellung über H(y/s).
    if (std::abs(y) <= 0.5*std::abs(s)) {
       const double b = y/s;
       const double h = xlogabsx(b) + (1 - b)*std::log1p(-b);
