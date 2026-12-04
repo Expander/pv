@@ -158,6 +158,33 @@ TEST_CASE("B0 close to threshold")
 }
 
 
+// small s and x ~ y with s > (sqrt(y) - sqrt(x))^2
+TEST_CASE("B0 small momentum and nearly equal masses")
+{
+   const double q = 1;
+   // reference values are for the arguments rounded to double
+   const double data[][4] = {
+      // s, x, y, Re[B0(s,x,y,1)]
+      {1.8784523937740702e-05, 0.992362867968327, 1, 0.0038314670411923567},
+      {1.1e-05, 0.995, 1, 0.0025060150471773365},
+      {1.1e-05, 1.999, 2, -0.69289622198645235},
+      {0.0001, 0.985, 1, 0.0075545767790770255},
+      {0.001, 1.9, 2, -0.6676342882114594},
+      {0.01, 2.5, 3, -1.0096127854292006},
+   };
+
+   for (const auto& v: data) {
+      const double s = v[0], x = v[1], y = v[2], b = v[3];
+
+      // absolute error, because B0 may be close to zero
+      INFO("b0(s = " << s << ", x = " << x << ", y = " << y << ", q = " << q << ") = " << b);
+      CHECK(std::abs(pv::reb0(s, x, y, q) - b) < 1e-14);
+      CHECK(std::abs(pv::reb0(s, y, x, q) - b) < 1e-14);
+      CHECK(std::abs(pv::reb0(-s, -x, -y, q) - b) < 1e-14);
+   }
+}
+
+
 TEST_CASE("B0 equal masses")
 {
    const std::string filename =

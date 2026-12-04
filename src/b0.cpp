@@ -325,7 +325,7 @@ double reb0(double s, double x, double y, double q) noexcept
 
    const double a = x/s;
    const double b = y/s;
-   const double d = a - b; // Delta
+   const double d = (x - y)/s; // Delta = a - b, precise for x ~ y
    const bool s_approx_y = s > 0 && a >= 0 && a < 1e-2
       && std::abs(b - 1) < 0.1;
    const double r = s_approx_y
@@ -348,6 +348,15 @@ double reb0(double s, double x, double y, double q) noexcept
          - 2*w*std::log(w - r);
    } else if (c < 0) { // below pseudo-threshold, s < (sqrt(y) - sqrt(x))^2
       return reb0_factorized(s, x, y, q);
+   }
+
+   // For x ~ y and small s the terms d*log(a) and d*log(b) below are
+   // large and nearly cancel, so combine all logarithms to log(y/q) and
+   // log(x/y).
+   if (x > 0.5*y) {
+      return 2 - std::log(y/q)
+         - 0.5*(1 + d)*std::log1p((x - y)/y)
+         - 2*omega(c, r);
    }
 
    return 2 - std::log(s/q)
