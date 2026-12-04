@@ -24,7 +24,15 @@ TEST_CASE("B0 grid")
       // const double im = v.at(5);
 
       INFO("b0(s = " << s << ", x = " << x << ", y = " << y << ", q = " << q << ") = " << b);
-      CHECK_CLOSE(pv::reb0(s, x, y, q), b, 3e-11);
+
+      // At the threshold s = (sqrt(x) + sqrt(y))^2 B0 depends on the
+      // square root of the distance to the threshold. The reference
+      // values are for decimal arguments, so rounding the arguments to
+      // double (relative error ~1e-16) changes B0 by ~1e-8.
+      const double sth = std::pow(std::sqrt(x) + std::sqrt(y), 2);
+      const bool at_threshold = x > 0 && y > 0 && std::abs(s - sth) < 1e-14*s;
+
+      CHECK_CLOSE(pv::reb0(s, x, y, q), b, (at_threshold ? 1e-8 : 3e-11));
       CHECK_CLOSE(b0_degrassi(s, x, y, q), b, 3e-11);
       CHECK_CLOSE(pv::b0_neg(s, x, y, q), b, 1e-07);
       CHECK_CLOSE(pv::b0_gpt_astra(s, x, y, q), b, 5e-08);
@@ -120,6 +128,36 @@ TEST_CASE("B0 small mass below pseudo-threshold")
 }
 
 
+// s close to the threshold (sqrt(x) + sqrt(y))^2
+TEST_CASE("B0 close to threshold")
+{
+   const double q = 1;
+   // reference values are for the arguments rounded to double
+   const double data[][4] = {
+      // s, x, y, Re[B0(s,x,y,1)]
+      {8.999999999999991, 1, 4, 1.0758036662063887},
+      {8.9999999999, 1, 4, 1.0757938861994569},
+      {9.000000000000009, 1, 4, 1.0758037592534045},
+      // x == y
+      {7.999999999999991, 2, 2, 1.3068527147621602},
+      // x and y differ by 1 ulp
+      {3.9999999999999987, 1.0000000000000002, 1, 1.999999933795886},
+      // x/y < epsilon
+      {0.9999999999999998, 2.1384851723954217e-16, 1, 1.9999999540587305},
+      {1.0000000185191678, 1.7557862835627327e-16, 1, 2.0000002914790121},
+   };
+
+   for (const auto& v: data) {
+      const double s = v[0], x = v[1], y = v[2], b = v[3];
+
+      INFO("b0(s = " << s << ", x = " << x << ", y = " << y << ", q = " << q << ") = " << b);
+      CHECK_CLOSE(pv::reb0(s, x, y, q), b, 1e-14);
+      CHECK_CLOSE(pv::reb0(s, y, x, q), b, 1e-14);
+      CHECK_CLOSE(pv::reb0(-s, -x, -y, q), b, 1e-14);
+   }
+}
+
+
 TEST_CASE("B0 equal masses")
 {
    const std::string filename =
@@ -169,12 +207,7 @@ TEST_CASE("B0 negative")
          continue;
       }
 
-      // reb0 loses precision directly below the threshold
-      // |s| = (sqrt(|x|) + sqrt(|y|))^2 = 9
-      const bool below_threshold = s < 0 && x == -1 && y == -4
-         && s > -9 && s + 9 < 1e-12;
-
-      CHECK_CLOSE(pv::reb0(s, x, y, q), b, (below_threshold ? 2e-8 : 1e-13));
+      CHECK_CLOSE(pv::reb0(s, x, y, q), b, 1e-13);
 
       // b0_neg is numerically unstable in the limiting cases, so test
       // it only for (half-)integer arguments of O(1)

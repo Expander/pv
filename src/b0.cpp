@@ -74,7 +74,7 @@ double reb0xx(double s, double x, double q) noexcept
    } else if (s <= 4*x) {
       const double xs = 4*x/s;
       return 2 - std::log(x/q) -
-             2*std::sqrt(xs - 1)*std::asin(std::sqrt(1/xs));
+             2*std::sqrt((4*x - s)/s)*std::asin(std::sqrt(1/xs));
    } else if (s < 1e2*x) {
       const double xs = 4*x/s;
       const double sq = std::sqrt(1 - xs);
@@ -100,6 +100,42 @@ double reb0xx(double s, double x, double q) noexcept
 double xlogx(double x) noexcept
 {
    return x == 0 ? 0 : x*std::log(x);
+}
+
+/**
+ * Returns (4*x*y - (s - x - y)^2)/(4*s^2) for s > 0, avoiding the
+ * cancellation at the threshold s = (sqrt(x) + sqrt(y))^2.
+ *
+ * The rounding errors of the differences and products are calculated
+ * exactly and are taken into account.
+ */
+double c_threshold(double s, double x, double y) noexcept
+{
+   // scale by a power of 2 (exact) to avoid over- and underflow
+   int n = 0;
+   s = std::frexp(s, &n);
+   x = std::ldexp(x, -n);
+   y = std::ldexp(y, -n);
+
+   // u + du = s - y
+   const double u = s - y;
+   const double yu = s - u;
+   const double du = (s - (u + yu)) + (yu - y);
+
+   // v + dv = u - x
+   const double v = u - x;
+   const double xv = u - v;
+   const double dv = (u - (v + xv)) + (xv - x);
+
+   // p + dp = 4*x*y
+   const double p = 4*x*y;
+   const double dp = std::fma(4*x, y, -p);
+
+   // m + dm = v*v
+   const double m = v*v;
+   const double dm = std::fma(v, v, -m);
+
+   return ((p - m) + (dp - dm - 2*v*(du + dv)))/(4*s*s);
 }
 
 /// returns x*log(|x|)/(1-x), continued to x = 0 and x = 1
@@ -208,8 +244,9 @@ double reb0(double s, double x, double y, double q) noexcept
       return reb0_factorized(s, x, y, q);
    }
 
-   // x == y
-   if (x*(1 + EPS) >= y) {
+   // x == y, or x ~ y away from the threshold s = 4*x, where the
+   // difference between x and y is relevant
+   if (x == y || (x*(1 + EPS) >= y && std::abs(s - 4*x) > 0.1*x)) {
       return reb0xx(s, x, q);
    }
 
@@ -273,12 +310,9 @@ double reb0(double s, double x, double y, double q) noexcept
          const double z_small = 2*b/(A + d);
          const double one_minus_z_large = 2*a/(1 - b + a + d);
          return 2 - log_ratio(s, q) - H(z_small) - H(one_minus_z_large);
-      } else if (r < EPS) { // x << y
-         // s == y
-         if (std::abs(y - s) < EPS*std::max(s, y)) {
-            const double pi = 3.1415926535897932;
-            const double a = x/s;
-            return 2 - std::log(y/q) - pi*std::sqrt(a) + a - 0.5*xlogx(a);
+      } else if (x <= EPS*std::abs(y - s) || r < 1e-34) { // x << |y - s|
+         if (s == y) {
+            return 2 - std::log(y/q);
          } else if (s < y) {
             const double b = 1/t;
             return 2 - std::log(y/q) + (b - 1)*std::log1p(-1/b);
@@ -297,9 +331,14 @@ double reb0(double s, double x, double y, double q) noexcept
    const double r = s_approx_y
       ? 0.5*((x - (s - y))/s)
       : 0.5*(a + b - 1); // A - 1/2
-   const double c = s_approx_y
+   double c = s_approx_y
       ? a*b - r*r
       : 0.5*(a + b) - 0.25*d*d - 0.25;
+
+   // close to the threshold s = (sqrt(x) + sqrt(y))^2, where c -> 0
+   if (r < 0 && std::abs(c) < 1e-2) {
+      c = c_threshold(s, x, y);
+   }
 
    if (c < 0 && r < 0) { // above threshold
       const double w = std::sqrt(-c);
