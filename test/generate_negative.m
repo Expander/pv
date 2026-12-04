@@ -20,10 +20,7 @@ ToDouble[x_] := SetPrecision[N[x], Infinity];
 (* B0 for m^2 - I*0 *)
 B0Ref[p_, m1_, m2_, q_] := 1 + Log[q/(m1 + m2)] /; p == 0 && m1 m2 == 0
 
-(* For p < 0 the term Log[p/q] in B0_PBMZ.m is evaluated on the wrong
-   side of the branch cut, which shifts Im[B0] by -2 Pi. *)
-B0Ref[p_, m1_, m2_, q_] :=
-    RemoveEps[B0[p, m1, m2, q]] + If[p < 0, 2 Pi I, 0]
+B0Ref[p_, m1_, m2_, q_] := RemoveEps[B0[p, m1, m2, q]]
 
 (* For a vanishing mass the result may contain the unsimplified
    combination Log[I a eps] - Log[-I a eps], which is independent of

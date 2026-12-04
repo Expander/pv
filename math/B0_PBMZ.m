@@ -16,6 +16,6 @@ B0[p_, m1_, m2_, q_] :=
            xm = (s - Sqrt[s^2 - 4 p (m1 - I eps)]) / (2 p);
            fB[x_] := Log[1 - x] - x Log[1 - 1/x] - 1;
            $Assumptions = { Element[p, Reals], Element[m1, Reals], Element[m2, Reals], q > 0, eps > 0};
-           Series[Delta - Log[p/q] - fB[xp] - fB[xm],
+           Series[Delta + Log[q/p] - fB[xp] - fB[xm],
                   {eps, 0, 0}] // Normal // Refine
           ];
