@@ -1,94 +1,168 @@
 #include "alt.hpp"
 #include "bench.hpp"
 #include "pv.hpp"
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdio>
 #include <string>
-#include <iomanip>
-#include <iostream>
 #include <vector>
 
-template <typename T, typename Fn>
-void bench_fn(Fn f, const std::vector<T>& values, const std::string& name,
-              const std::string& type)
+/*
+ * Benchmark of the B0 implementations.
+ *
+ * All functions are called with the same points.  The measurement is
+ * repeated, where the functions are run alternately, so that slow
+ * changes of the CPU frequency or the system load affect all functions
+ * equally.  External disturbances only increase the run-time, so the
+ * minimum is the most robust quantity to compare.
+ *
+ * The run-times depend strongly on the input, so they should only be
+ * compared within the same input set.
+ *
+ * The implementations b0_degrassi and b0_neg are not included, because
+ * they are imprecise near thresholds.
+ *
+ * On CPUs with different types of cores the benchmark should be pinned
+ * to one core, e.g. with: taskset -c 0 ./bench_b
+ */
+
+namespace {
+
+using Point = std::array<double, 4>; // s, x, y, q
+using Points = std::vector<Point>;
+
+struct Function {
+   std::string name;
+   double (*fn)(double, double, double, double);
+};
+
+const int N_points = 200000;   // number of points per input set
+const int N_repetitions = 20;  // number of measurements per function
+
+/// returns run-time per function call in ns
+double time_per_call(const Function& f, const Points& points)
 {
+   const auto fn = f.fn;
+
+   const auto time = pv::bench::time_in_seconds([&] {
+      for (const auto& p: points) {
+         pv::bench::do_not_optimize(fn(p[0], p[1], p[2], p[3]));
+      }
+   });
+
+   return 1e9*time/points.size();
+}
+
+void bench(const std::string& title, const std::vector<Function>& functions,
+           const Points& points)
+{
+   const std::size_t N = functions.size();
+   std::vector<std::vector<double>> times(N);
+
    // warm-up
-   for (const auto& v: values) {
-      pv::bench::do_not_optimize(f(v[0], v[1], v[2], v[3]));
+   for (const auto& f: functions) {
+      time_per_call(f, points);
    }
 
-   const auto total_time = pv::bench::time_in_seconds([&] {
-         for (const auto& v: values) {
-            pv::bench::do_not_optimize(f(v[0], v[1], v[2], v[3]));
-         }
-      });
+   for (int n = 0; n < N_repetitions; ++n) {
+      for (std::size_t i = 0; i < N; ++i) {
+         const std::size_t k = (i + n) % N; // vary the order
+         times[k].push_back(time_per_call(functions[k], points));
+      }
+   }
 
-   std::cout << std::setw(24) << std::left << name << "type: " << std::setw(16)
-             << std::left << type << "time: " << total_time << "s\n";
+   std::printf("%s\n%s\n", std::string(38, '-').c_str(), title.c_str());
+   std::printf("%-12s %12s %12s\n", "", "min [ns]", "median [ns]");
+
+   for (std::size_t i = 0; i < N; ++i) {
+      std::printf("%-12s %12.1f %12.1f\n", functions[i].name.c_str(),
+                  pv::bench::minimum(times[i]), pv::bench::median(times[i]));
+   }
 }
 
-void print_line(char c)
+std::vector<double> uniform(double min, double max)
 {
-   std::cout << std::string(60, c) << '\n';
+   return pv::bench::generate_random_scalars<double>(N_points, min, max);
 }
 
-void print_headline(const std::string& text)
+/// random numbers 10^z with uniformly distributed z
+std::vector<double> log_uniform(double min_exponent, double max_exponent)
 {
-   print_line('=');
-   std::cout << text << '\n';
-   print_line('=');
+   auto v = uniform(min_exponent, max_exponent);
+   std::transform(v.begin(), v.end(), v.begin(),
+                  [] (double z) { return std::pow(10.0, z); });
+   return v;
 }
 
-template<typename T>
-void bench(const T& values_d)
+Points make_points(const std::vector<double>& s, const std::vector<double>& x,
+                   const std::vector<double>& y)
 {
-   print_headline("B0");
+   const auto q = uniform(0, 4);
+   Points points(N_points);
 
-   bench_fn([&](double s, double x, double y, double q) {
-               return pv::reb0(s,x,y,q);
-            },
-            values_d, "B0", "real");
+   for (int i = 0; i < N_points; ++i) {
+      points[i] = {s[i], x[i], y[i], q[i]};
+   }
 
-   bench_fn([&](double s, double x, double y, double q) {
-               return b0_degrassi(s,x,y,q);
-            },
-            values_d, "Degrassi", "real");
-
-   bench_fn([&](double s, double x, double y, double q) {
-               return pv::b0_gpt_astra(s,x,y,q);
-            },
-            values_d, "ChatGPT", "real");
-
-   bench_fn([&](double s, double x, double y, double q) {
-               return pv::b0_neg(s,x,y,q);
-            },
-            values_d, "Neg", "real");
-
-   bench_fn([&](double s, double x, double y, double q) {
-               return pv::b0_softsusy(s,x,y,q);
-            },
-            values_d, "SOFTSUSY", "real");
+   return points;
 }
+
+/// x ~ y with relative difference 10^-10 ... 10^-2
+Points make_nearly_equal_masses()
+{
+   const auto s = uniform(0, 4);
+   const auto y = uniform(0, 4);
+   const auto delta = log_uniform(-10, -2);
+   auto x = y;
+
+   for (int i = 0; i < N_points; ++i) {
+      x[i] *= 1 - delta[i];
+   }
+
+   return make_points(s, x, y);
+}
+
+/// s ~ (sqrt(x) + sqrt(y))^2 with relative difference 10^-15 ... 10^-2,
+/// above and below the threshold
+Points make_threshold()
+{
+   const auto x = uniform(0, 4);
+   const auto y = uniform(0, 4);
+   const auto delta = log_uniform(-15, -2);
+   const auto sign = uniform(-1, 1);
+   std::vector<double> s(N_points);
+
+   for (int i = 0; i < N_points; ++i) {
+      const double sum = std::sqrt(x[i]) + std::sqrt(y[i]);
+      s[i] = sum*sum*(1 + std::copysign(delta[i], sign[i]));
+   }
+
+   return make_points(s, x, y);
+}
+
+} // anonymous namespace
 
 int main()
 {
-   using pv::bench::generate_random_scalars;
+   const Function b0       = {"B0"      , [] (double s, double x, double y, double q) { return pv::reb0(s, x, y, q); }};
+   const Function gpt      = {"ChatGPT" , [] (double s, double x, double y, double q) { return pv::b0_gpt_astra(s, x, y, q); }};
+   const Function softsusy = {"SOFTSUSY", [] (double s, double x, double y, double q) { return pv::b0_softsusy(s, x, y, q); }};
 
-   const std::size_t N = 1'000'000;
-   const auto min = 0;
-   const auto max = 4;
+   const std::vector<Function> all = {b0, gpt, softsusy};
 
-   const auto s = generate_random_scalars<double>(N, min, max);
-   const auto x = generate_random_scalars<double>(N, min, max);
-   const auto y = generate_random_scalars<double>(N, min, max);
-   const auto q = generate_random_scalars<double>(N, min, max);
+   std::printf("B0: run-time per call, %d points, %d repetitions\n",
+               N_points, N_repetitions);
 
-   std::vector<std::array<double, 4>> values(N);
-
-   for (std::size_t i = 0; i < N; ++i) {
-      values.at(i) = {s.at(i), x.at(i), y.at(i), q.at(i)};
-   }
-
-   bench(values);
+   bench("s, x, y uniform in [0, 4]", all,
+         make_points(uniform(0, 4), uniform(0, 4), uniform(0, 4)));
+   bench("s, x, y log-uniform in [1e-6, 1e6]", all,
+         make_points(log_uniform(-6, 6), log_uniform(-6, 6), log_uniform(-6, 6)));
+   bench("nearly equal masses", all, make_nearly_equal_masses());
+   bench("close to threshold", all, make_threshold());
+   // of the functions above only B0 supports negative s, x, y
+   bench("s, x, y uniform in [-4, 4]", {b0},
+         make_points(uniform(-4, 4), uniform(-4, 4), uniform(-4, 4)));
 
    return 0;
 }

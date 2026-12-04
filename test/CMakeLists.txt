@@ -8,6 +8,9 @@ function(add_pv_test name)
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
-add_pv_test(bench_b)
+# benchmark, not a test: does not check any results
+add_executable(bench_b bench_b.cpp)
+target_link_libraries(bench_b alt pv)
+
 add_pv_test(test_a)
 add_pv_test(test_b)

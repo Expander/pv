@@ -54,5 +54,21 @@ double time_in_seconds(F&& f)
    return sw.get_time_in_seconds();
 }
 
+/// returns minimum of non-empty vector
+template <class T>
+T minimum(const std::vector<T>& v)
+{
+   return *std::min_element(v.begin(), v.end());
+}
+
+/// returns median of non-empty vector
+template <class T>
+T median(std::vector<T> v)
+{
+   std::sort(v.begin(), v.end());
+   const auto n = v.size();
+   return n % 2 == 1 ? v[n/2] : (v[n/2 - 1] + v[n/2])/2;
+}
+
 } // namespace bench
 } // namespace pv
