@@ -28,30 +28,9 @@ B0Ref[p_, m1_, m2_, q_] := RemoveEps[B0[p, m1, m2, q]]
 RemoveEps[expr_] :=
     expr /. s_Symbol /; StringStartsQ[SymbolName[Unevaluated[s]], "eps"] :> 1
 
-(* decimal representation with n significant digits *)
-Format17[x_, n_:17] :=
-    Module[{e, i, str},
-           If[Abs[x] < 10^-40, Return["0"]];
-           e = Floor[Log10[Abs[x]]];
-           i = Round[Abs[x] 10^(n - 1 - e)];
-           If[i >= 10^n, e++; i = Round[Abs[x] 10^(n - 1 - e)]];
-           str = IntegerString[i, 10, n];
-           str = Which[-5 <= e < 0, "0." <> StringRepeat["0", -e - 1] <> str,
-                       0 <= e < n - 1, StringInsert[str, ".", e + 2],
-                       True, StringInsert[str, ".", 2] <> "e" <> ToString[e]];
-           If[x < 0, "-", ""] <> str
-    ];
-
-(* arguments are short decimal numbers: strip trailing zeros *)
-FormatArg[x_] :=
-    StringReplace[Format17[x], {RegularExpression["\\.0+(?=e|$)"] -> "",
-                                RegularExpression["(\\.\\d*?[1-9])0+(?=e|$)"] -> "$1"}];
-
-Row17[args_] :=
-    Module[{val = N[B0Ref @@ (ToDouble /@ args), {Infinity, 60}]},
-           If[!NumericQ[val], Return[$Failed]];
-           StringRiffle[Join[FormatArg /@ args, Format17 /@ {Re[val], Im[val]}], "\t"]
-    ];
+(* {p^2, m1^2, m2^2, q^2, Re[B0], Im[B0]} with 17 significant digits *)
+CalcRow[args_] :=
+    N[#, 17]& /@ Join[args, ReIm[B0Ref @@ (ToDouble /@ args)]]
 
 signs = Rest[Tuples[{1, -1}, 3]]; (* all except (+,+,+) *)
 
@@ -99,12 +78,13 @@ points = Select[points, Min[Take[#, 3]] < 0 &];
 
 Print["Calculating ", Length[points], " points"];
 
-DistributeDefinitions[B0, B0Ref, RemoveEps, ToDouble, Format17, FormatArg, Row17, Delta];
+DistributeDefinitions[B0, B0Ref, RemoveEps, ToDouble, CalcRow, Delta];
 ParallelEvaluate[$MaxExtraPrecision = 2000];
-rows = ParallelMap[Row17, points, Method -> "FinestGrained"];
+rows = ParallelMap[CalcRow, points, Method -> "FinestGrained"];
 
-If[!AllTrue[rows, StringQ],
-   Print["Error: non-numeric result for ", Pick[points, StringQ /@ rows, False]];
+If[!MatrixQ[rows, NumericQ],
+   Print["Error: non-numeric result for ",
+         Pick[points, VectorQ[#, NumericQ]& /@ rows, False]];
    Exit[1]];
 
-Export["test/data/B0_negative.txt", StringRiffle[rows, "\n"] <> "\n", "Text"];
+Export["test/data/B0_negative.txt", rows, "Table"];
