@@ -8,16 +8,13 @@ constexpr double EPS = std::numeric_limits<double>::epsilon(); ///< underflow ac
 
 /*
  * Degrassi and Sirlin, Phys. Rev. D46 (1992) 3104,
- * Appendix A, Eq.(A3)
+ * Appendix A, Eq.(A3) for c >= 0
  */
 double omega(double c, double r) noexcept
 {
    if (c > 0) {
       const double w = std::sqrt(c);
       return w*std::atan2(w, r);
-   } else if (c < 0) {
-      const double w = std::sqrt(-c);
-      return 0.5*w*std::log((r - w)/(r + w));
    }
    return 0;
 }
@@ -105,12 +102,76 @@ double xlogx(double x) noexcept
    return x == 0 ? 0 : x*std::log(x);
 }
 
+/// returns x*log(|x|)/(1-x), continued to x = 0 and x = 1
+double xlogabsx_ratio(double x) noexcept
+{
+   if (x == 0) {
+      return 0;
+   } else if (x == 1) {
+      return -1;
+   }
+   return x*std::log(std::abs(x))/(1 - x);
+}
+
+/**
+ * Re(B0(s,x,y,q)) for y > 0, |x| <= y and
+ * (x < 0 or s <= (sqrt(y) - sqrt(x))^2), which includes all s < 0.
+ *
+ * With r = x/y and t = s/y the real part of B0 is
+ *
+ *    -log(y/q) - Integrate[log|r + (1-r-t)*z + t*z^2|, {z,0,1}]
+ *
+ * In the considered region the polynomial factorizes over the reals as
+ *
+ *    (r + (e-r)*z)*(1 + (1/e-1)*z),  where  e + r/e = 1 + r - t,
+ *
+ * and the integral over the logarithm of each factor is elementary.
+ * There is no division by s, so the limit s -> 0 is regular.
+ */
+double reb0_factorized(double s, double x, double y, double q) noexcept
+{
+   const double t = s/y;
+
+   // x, y << |s|, avoids overflow
+   if (std::abs(t) > 1e20) {
+      return 2 - log_ratio(std::abs(s), q);
+   }
+
+   const double r = x/y;
+   const double p = (x + (y - s))/y; // 1 + r - t, precise for s ~ y
+   double d; // sqrt(p^2 - 4*r)
+
+   if (r < 0) {
+      d = std::hypot(p, 2*std::sqrt(-r));
+   } else { // t <= (1 - sqrt(r))^2, p >= 2*sqrt(r)
+      const double sr = std::sqrt(r);
+      d = std::sqrt(std::max(0.0, (1 - sr)*(1 - sr) - t))*std::sqrt(p + 2*sr);
+   }
+
+   // solution with larger magnitude, |e| >= sqrt(|r|) >= |r|
+   const double e = 0.5*(p + std::copysign(d, p));
+
+   if (e == 0) { // s == y, x -> 0
+      return 2 - log_ratio(y, q);
+   }
+
+   const double f = 2 - log_ratio(y, q) + xlogabsx_ratio(r/e);
+
+   if (std::abs(e) < 1) {
+      return f + xlogabsx_ratio(e);
+   }
+
+   return f - std::log(std::abs(e)) + xlogabsx_ratio(1/e);
+}
+
 } // anonymous namespace
 
 namespace pv {
 
 /*
  * Real part of B0 1-loop function.
+ *
+ * The squared momentum and the squared masses may be negative.
  *
  * @param s squared momentum
  * @param x squared mass
@@ -135,10 +196,16 @@ double reb0(double s, double x, double y, double q) noexcept
    }
 
    // symmetry Re[B0(-s,-x,-y,q)] == Re[B0(s,x,y,q)]
-   if (s < 0 && x < 0 && y < 0) {
+   if (y < 0 || (y == 0 && s < 0)) {
       s = -s;
       x = -x;
       y = -y;
+   }
+
+   // from here on: y >= 0 and |x| <= y
+
+   if (s < 0 || x < 0) {
+      return reb0_factorized(s, x, y, q);
    }
 
    // x == y
@@ -234,12 +301,14 @@ double reb0(double s, double x, double y, double q) noexcept
       ? a*b - r*r
       : 0.5*(a + b) - 0.25*d*d - 0.25;
 
-   if (c < 0 && r < 0) {
+   if (c < 0 && r < 0) { // above threshold
       const double w = std::sqrt(-c);
       return 2 - std::log(s/q)
          + (w - 0.5*(1 + d))*std::log(a)
          + (w - 0.5*(1 - d))*std::log(b)
          - 2*w*std::log(w - r);
+   } else if (c < 0) { // below pseudo-threshold, s < (sqrt(y) - sqrt(x))^2
+      return reb0_factorized(s, x, y, q);
    }
 
    return 2 - std::log(s/q)

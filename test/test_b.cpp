@@ -94,6 +94,31 @@ TEST_CASE("B0 limits")
 }
 
 
+// x << y and s below the pseudo-threshold (sqrt(y) - sqrt(x))^2
+TEST_CASE("B0 small mass below pseudo-threshold")
+{
+   const double q = 1;
+   const double data[][4] = {
+      // s, x, y, Re[B0(s,x,y,1)]
+      {1.0004993582, 1.0834e-15, 2, 0.61389856649698823},
+      {1.0005, 1e-13, 2, 0.61389881449074492},
+      {1.0005, 1e-11, 2, 0.61389881424416294},
+      {1.0005, 1e-8, 2, 0.61389863406769147},
+      {3, 4e-15, 3.5, 0.42291867332849694},
+      {2.5, 1e-14, 4, 0.025208087072859824},
+   };
+
+   for (const auto& v: data) {
+      const double s = v[0], x = v[1], y = v[2], b = v[3];
+
+      INFO("b0(s = " << s << ", x = " << x << ", y = " << y << ", q = " << q << ") = " << b);
+      CHECK_CLOSE(pv::reb0(s, x, y, q), b, 1e-13);
+      CHECK_CLOSE(pv::reb0(s, y, x, q), b, 1e-13);
+      CHECK_CLOSE(pv::reb0(-s, -x, -y, q), b, 1e-13);
+   }
+}
+
+
 TEST_CASE("B0 equal masses")
 {
    const std::string filename =
@@ -136,6 +161,7 @@ TEST_CASE("B0 negative")
       const double b = v.at(4);
 
       INFO("b0(s = " << s << ", x = " << x << ", y = " << y << ", q = " << q << ") = " << b);
+      CHECK_CLOSE(pv::reb0(s, x, y, q), b, 1e-14);
       CHECK_CLOSE(pv::b0_neg(s, x, y, q), b, 1e-13);
    }
 }
