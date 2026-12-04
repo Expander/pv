@@ -79,6 +79,26 @@ TEST_CASE("B0 special cases")
 }
 
 
+// B0 is invariant if all arguments are multiplied by the same factor
+TEST_CASE("B0 very small and very large arguments")
+{
+   const double data[][4] = {
+      {1, 1, 2, 1}, {10, 1, 2, 3}, {0.1, 1, 2, 3}, {9, 1, 4, 1}, {8.999, 1, 4, 1},
+      {1e-5, 1, 1, 2}, {1, 0, 1, 2}, {-1, 1, 2, 1}, {1, -1, 2, 1}, {-1, 0, 0, 2}
+   };
+
+   for (const auto& v: data) {
+      const double b = pv::reb0(v[0], v[1], v[2], v[3]);
+
+      for (const int n: {-1000, -900, -400, 400, 900, 1000}) {
+         const double k = std::ldexp(1.0, n);
+         INFO("b0(s = " << v[0] << ", x = " << v[1] << ", y = " << v[2] << ", q = " << v[3] << ") = " << b << ", n = " << n);
+         CHECK_CLOSE(pv::reb0(k*v[0], k*v[1], k*v[2], k*v[3]), b, 1e-14);
+      }
+   }
+}
+
+
 TEST_CASE("B0 limits")
 {
    const std::string filename =

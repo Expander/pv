@@ -4,36 +4,9 @@
 
 namespace {
 
-constexpr double EPS = std::numeric_limits<double>::epsilon(); ///< underflow accuracy
+constexpr double EPS = std::numeric_limits<double>::epsilon();
 
-/*
- * Degrassi and Sirlin, Phys. Rev. D46 (1992) 3104,
- * Appendix A, Eq.(A3) for c >= 0
- */
-double omega(double c, double r) noexcept
-{
-   if (c > 0) {
-      const double w = std::sqrt(c);
-      return w*std::atan2(w, r);
-   }
-   return 0;
-}
-
-/*
- * H(x) = x*log(x) + (1-x)*log(1-x).
- * H(z) == H(1 - z).
- */
-double H(double x) noexcept
-{
-   if (x == 0 || x == 1) {
-      return 0;
-   }
-   if (x > 0.5) {
-      x = 1 - x;
-   }
-   return x*std::log(x) + (1 - x)*std::log1p(-x);
-}
-
+/// returns log(a/b) for a, b > 0, avoiding over- and underflow of a/b
 double log_ratio(double a, double b) noexcept
 {
    const double r = a/b;
@@ -45,159 +18,147 @@ double log_ratio(double a, double b) noexcept
    return std::log(a) - std::log(b);
 }
 
-/**
- * Re(B0(s,x,x,q)), Eq.(2.4) from [hep-ph/0701051]
- *
- * @param s squared momentum
- * @param x squared mass
- * @param q squared renormalization scale
- *
- * @return Re(B0(s,x,x,q))
- */
-double reb0xx(double s, double x, double q) noexcept
+/// returns r*log(|r|)/(1 - r) with r = a/b, continued to r = 0 and r = 1
+double xlogx_ratio(double a, double b) noexcept
 {
-   if (s == 0 && x == 0) {
-      return 0; // IR divergence
-   } else if (s < 5e-3*x) {
-      const double d = s/x;
-      return -std::log(x/q)
-         + d*(1./6
-         + d*(1./60
-         + d*(1./420
-         + d*(1./2520
-         + d*(1./13860
-         + d*(1./72072
-         + d*1./360360))))));
-   } else if (s == x) {
-      const double c = 0.18620063576578216; // 2 - Pi/Sqrt[3]
-      return c - std::log(x/q);
-   } else if (s <= 4*x) {
-      const double xs = 4*x/s;
-      return 2 - std::log(x/q) -
-             2*std::sqrt((4*x - s)/s)*std::asin(std::sqrt(1/xs));
-   } else if (s < 1e2*x) {
-      const double xs = 4*x/s;
-      const double sq = std::sqrt(1 - xs);
-      return 2 - std::log(x/q) - sq*std::log((1 + sq)/(1 - sq));
-   } else if (s*EPS < x) {
-      const double d = x/s;
-      const double logd = std::log(d);
-      return 2 - std::log(s/q)
-         + d*(2*(1 - logd)
-         + d*(-1 - 2*logd
-         + d*(-10./3 - 4*logd
-         + d*(-59./6 - 10*logd
-         + d*(-449./15 - 28*logd
-         + d*(-1417./15 - 84*logd
-         + d*(-32254./105 - 264*logd
-         + d*(-429697./420 - 858*logd))))))));
-   } else {
-      return 2 - std::log(s/q);
-   }
-}
-
-/// returns x*log(x)
-double xlogx(double x) noexcept
-{
-   return x == 0 ? 0 : x*std::log(x);
-}
-
-/**
- * Returns (4*x*y - (s - x - y)^2)/(4*s^2) for s > 0, avoiding the
- * cancellation at the threshold s = (sqrt(x) + sqrt(y))^2.
- *
- * The rounding errors of the differences and products are calculated
- * exactly and are taken into account.
- */
-double c_threshold(double s, double x, double y) noexcept
-{
-   // scale by a power of 2 (exact) to avoid over- and underflow
-   int n = 0;
-   s = std::frexp(s, &n);
-   x = std::ldexp(x, -n);
-   y = std::ldexp(y, -n);
-
-   // u + du = s - y
-   const double u = s - y;
-   const double yu = s - u;
-   const double du = (s - (u + yu)) + (yu - y);
-
-   // v + dv = u - x
-   const double v = u - x;
-   const double xv = u - v;
-   const double dv = (u - (v + xv)) + (xv - x);
-
-   // p + dp = 4*x*y
-   const double p = 4*x*y;
-   const double dp = std::fma(4*x, y, -p);
-
-   // m + dm = v*v
-   const double m = v*v;
-   const double dm = std::fma(v, v, -m);
-
-   return ((p - m) + (dp - dm - 2*v*(du + dv)))/(4*s*s);
-}
-
-/// returns x*log(|x|)/(1-x), continued to x = 0 and x = 1
-double xlogabsx_ratio(double x) noexcept
-{
-   if (x == 0) {
+   if (a == 0) {
       return 0;
-   } else if (x == 1) {
-      return -1;
    }
-   return x*std::log(std::abs(x))/(1 - x);
+
+   const double r = a/b;
+
+   return r == 1 ? -1 : r*std::log(std::abs(r))/(1 - r);
 }
 
 /**
- * Re(B0(s,x,y,q)) for y > 0, |x| <= y and
- * (x < 0 or s <= (sqrt(y) - sqrt(x))^2), which includes all s < 0.
+ * Returns p^2 - 4*x*y with p = x + y - s, taking into account the
+ * rounding errors.  This is necessary at the threshold, where B0
+ * depends on the square root of this quantity.
  *
- * With r = x/y and t = s/y the real part of B0 is
- *
- *    -log(y/q) - Integrate[log|r + (1-r-t)*z + t*z^2|, {z,0,1}]
- *
- * In the considered region the polynomial factorizes over the reals as
- *
- *    (r + (e-r)*z)*(1 + (1/e-1)*z),  where  e + r/e = 1 + r - t,
- *
- * and the integral over the logarithm of each factor is elementary.
- * There is no division by s, so the limit s -> 0 is regular.
+ * @param p rounded value of x + (y - s)
  */
-double reb0_factorized(double s, double x, double y, double q) noexcept
+double lambda(double s, double x, double y, double p) noexcept
 {
-   const double t = s/y;
+   // u + du = y - s (exact)
+   const double u = y - s;
+   const double v = y - u;
+   const double du = (y - (u + v)) + (v - s);
 
-   // x, y << |s|, avoids overflow
-   if (std::abs(t) > 1e20) {
-      return 2 - log_ratio(std::abs(s), q);
+   // p + dp = x + u + du
+   const double w = p - u;
+   const double dp = (u - (p - w)) + (x - w) + du;
+
+   // p^2 - 4*x*y with Kahan's algorithm
+   const double b = 4*x*y;
+   const double db = std::fma(-4*x, y, b);
+
+   return std::fma(p, p, -b) + db + 2*p*dp;
+}
+
+/**
+ * Returns -Integrate[log(1 - u(z)), {z,0,1}], u(z) = (1 - z)*(h + z*t),
+ * for |h|, |t| <= 0.01, i.e. B0 for s -> 0, x -> y = q, with high relative
+ * precision.
+ *
+ * Uses the series of the logarithm and 5-point Gauss-Legendre quadrature.
+ *
+ * @param h (y - x)/y
+ * @param t s/y
+ */
+double reb0_small(double h, double t) noexcept
+{
+   const double z[] = {
+      0.046910077030668004, 0.23076534494715845, 0.5,
+      0.76923465505284155, 0.953089922969332
+   };
+   const double w[] = {
+      0.11846344252809454, 0.23931433524968323, 0.28444444444444444,
+      0.23931433524968323, 0.11846344252809454
+   };
+
+   double sum = 0;
+
+   for (int i = 0; i < 5; ++i) {
+      const double u = (1 - z[i])*(h + z[i]*t);
+      sum += w[i]*u*(1 + u*(1./2 + u*(1./3 + u*(1./4 + u*(1./5
+         + u*(1./6 + u*(1./7 + u*(1./8))))))));
    }
 
-   const double r = x/y;
-   const double p = (x + (y - s))/y; // 1 + r - t, precise for s ~ y
-   double d; // sqrt(p^2 - 4*r)
+   return sum;
+}
 
-   if (r < 0) {
-      d = std::hypot(p, 2*std::sqrt(-r));
-   } else { // t <= (1 - sqrt(r))^2, p >= 2*sqrt(r)
-      const double sr = std::sqrt(r);
-      d = std::sqrt(std::max(0.0, (1 - sr)*(1 - sr) - t))*std::sqrt(p + 2*sr);
+/**
+ * Re[B0(s,x,x,q)] for x >= 0, see reb0_sorted for the general case.
+ *
+ * For equal masses the discriminant is s*(s - 4*x), which is precise
+ * at the threshold s = 4*x.
+ */
+double reb0_equal(double s, double x, double q) noexcept
+{
+   if (std::abs(s) <= 1e-2*x) {
+      const double t = s/x;
+      return t*(1./6 + t*(1./60 + t*(1./420 + t*(1./2520
+         + t*(1./13860 + t*(1./72072 + t*(1./360360))))))) - log_ratio(x, q);
    }
 
-   // solution with larger magnitude, |e| >= sqrt(|r|) >= |r|
-   const double e = 0.5*(p + std::copysign(d, p));
+   const double p = 2*x - s;
+   const double l = s*(s - 4*x);
 
-   if (e == 0) { // s == y, x -> 0
-      return 2 - log_ratio(y, q);
+   if (l < 0) {
+      const double w = std::sqrt(-l);
+      return 2 - log_ratio(x, q) - w*std::atan2(w, p)/s;
    }
 
-   const double f = 2 - log_ratio(y, q) + xlogabsx_ratio(r/e);
+   const double e = 0.5*(p + std::copysign(std::sqrt(l), p));
 
-   if (std::abs(e) < 1) {
-      return f + xlogabsx_ratio(e);
+   return 2 - log_ratio(std::abs(e), q) + 2*xlogx_ratio(x, e);
+}
+
+/**
+ * Re[B0(s,x,y,q)] = -Integrate[log|D(z)/q|, {z,0,1}] with
+ *
+ *    D(z) = (1 - z)*x + z*y - z*(1 - z)*s
+ *
+ * for y >= 0 and |x| <= y.
+ *
+ * The discriminant of D(z) is l = p^2 - 4*x*y with p = x + y - s.
+ */
+double reb0_sorted(double s, double x, double y, double q) noexcept
+{
+   if (x == y) {
+      return reb0_equal(s, x, q);
    }
 
-   return f - std::log(std::abs(e)) + xlogabsx_ratio(1/e);
+   if (y - x <= 1e-2*y && std::abs(s) <= 1e-2*y) {
+      return reb0_small((y - x)/y, s/y) - log_ratio(y, q);
+   }
+
+   const double p = x + (y - s);
+   double l = p*p - 4*x*y;
+
+   // l may be negative, if rounding errors are taken into account
+   if (l < 4*EPS*p*p) {
+      l = lambda(s, x, y, p);
+   }
+
+   // D(z) has no real zeros, (sqrt(y) - sqrt(x))^2 < s < (sqrt(y) + sqrt(x))^2
+   if (l < 0) {
+      const double w = std::sqrt(-l);
+      // avoid cancellations in log(x/y) and s + x - y
+      const bool x_near_y = x > 0.5*y;
+      const double lr = x_near_y ? std::log1p((x - y)/y) : std::log(x/y);
+      const double c = x_near_y ? s + (x - y) : x + (s - y);
+
+      return 2 - log_ratio(y, q) - (0.5*c*lr + w*std::atan2(w, p))/s;
+   }
+
+   // D(z) = (x + (e - x)*z)*(e + (y - e)*z)/e  with  e + x*y/e = p,
+   // where e is the solution with the larger magnitude
+   const double e = 0.5*(p + std::copysign(std::sqrt(l), p));
+   const double ae = std::abs(e);
+
+   return 2 - log_ratio(std::max(ae, y), q) + xlogx_ratio(x, e)
+      + (ae < y ? xlogx_ratio(e, y) : xlogx_ratio(y, e));
 }
 
 } // anonymous namespace
@@ -232,137 +193,30 @@ double reb0(double s, double x, double y, double q) noexcept
    }
 
    // symmetry Re[B0(-s,-x,-y,q)] == Re[B0(s,x,y,q)]
-   if (y < 0 || (y == 0 && s < 0)) {
+   if (y < 0) {
       s = -s;
       x = -x;
       y = -y;
    }
 
-   // from here on: y >= 0 and |x| <= y
-
-   if (s < 0 || x < 0) {
-      return reb0_factorized(s, x, y, q);
+   // x is negligible, avoids underflow of x*y
+   if (std::abs(x) < 1e-40*y) {
+      x = 0;
    }
 
-   // x == y, or x ~ y away from the threshold s = 4*x, where the
-   // difference between x and y is relevant
-   if (x == y || (x*(1 + EPS) >= y && std::abs(s - 4*x) > 0.1*x)) {
-      return reb0xx(s, x, q);
-   }
+   const double m = std::max(std::abs(s), y);
 
-   if (s >= 0 && y > 0) {
-      const double r = x/y;
-      const double t = s/y;
-
-      // in this region A*A - 4*t > 0 and beta < ~0.52.
-      if (r <= 1e-2 && t <= 0.5) {
-         const double A = 1 - r + t;
-         const double beta = 2*t/(A + std::sqrt(A*A - 4*t));
-         const double delta = r/(1 - beta);
-
-         double fbeta = 0;
-         double power = beta;
-         for (int n = 1; n < 128; ++n) {
-            const double next = fbeta + power/(n*(n + 1.0));
-            if (next == fbeta) break;
-            fbeta = next;
-            power *= beta;
-         }
-
-         const double mass_correction =
-            delta == 0 ? 0 : delta*std::log(delta)/(1 - delta);
-
-         return 1 - std::log(y/q) + mass_correction + fbeta;
-      } else if (t <= 1e-5) { // s << y
-         const double h = 1 - r;
-         double f0, f1, f2;
-
-         if (h < 0.1) {
-            f0 = f1 = f2 = 0;
-            double p = 1;
-            for (int k = 0; k < 16; ++k) {
-               f1 += p/((k + 2.0)*(k + 3.0));
-               f2 += p*(k + 1.0)/((k + 3.0)*(k + 4.0)*(k + 5.0));
-               p *= h;
-            }
-            p = h;
-            for (int n = 1; n <= 16; ++n) {
-               f0 += p/(n*(n + 1.0));
-               p *= h;
-            }
-         } else {
-            const double u = xlogx(r);
-            const double ih = 1/h;
-            const double ih2 = ih*ih;
-            const double ih3 = ih*ih2;
-            f0 = 1 + u*ih;
-            f1 = 0.5*(1 + r)*ih2 + u*ih3;
-            f2 = 1./6*(1 + r*(9 - r*(9 + r)) + 6*(1 + r)*u)*ih3*ih2;
-         }
-
-         return -std::log(y/q) + f0 + t*(f1 + t*f2);
-      } else if (t > 1e4) { // x <= y << s
-         const double a = x/s;
-         const double b = 1/t;
-         const double k = 1 - a - b;
-         const double d = std::sqrt(k*k - 4*a*b);
-         const double A = 1 + b - a;
-         const double z_small = 2*b/(A + d);
-         const double one_minus_z_large = 2*a/(1 - b + a + d);
-         return 2 - log_ratio(s, q) - H(z_small) - H(one_minus_z_large);
-      } else if (x <= EPS*std::abs(y - s) || r < 1e-34) { // x << |y - s|
-         if (s == y) {
-            return 2 - std::log(y/q);
-         } else if (s < y) {
-            const double b = 1/t;
-            return 2 - std::log(y/q) + (b - 1)*std::log1p(-1/b);
-         } else { // s > y
-            const double b = 1/t;
-            return 2 - std::log(y/q) + (b - 1)*std::log(1/b - 1);
-         }
+   // rescale arguments by a power of 2 to avoid over- and underflow
+   if (m < 1e-100 || m > 1e100) {
+      if (std::isinf(m)) {
+         return -std::numeric_limits<double>::infinity();
       }
+      const int n = std::ilogb(m);
+      return reb0_sorted(std::scalbn(s, -n), std::scalbn(x, -n), std::scalbn(y, -n), 1)
+         - log_ratio(std::scalbn(1.0, n), q);
    }
 
-   const double a = x/s;
-   const double b = y/s;
-   const double d = (x - y)/s; // Delta = a - b, precise for x ~ y
-   const bool s_approx_y = s > 0 && a >= 0 && a < 1e-2
-      && std::abs(b - 1) < 0.1;
-   const double r = s_approx_y
-      ? 0.5*((x - (s - y))/s)
-      : 0.5*(a + b - 1); // A - 1/2
-   double c = s_approx_y
-      ? a*b - r*r
-      : 0.5*(a + b) - 0.25*d*d - 0.25;
-
-   // close to the threshold s = (sqrt(x) + sqrt(y))^2, where c -> 0
-   if (r < 0 && std::abs(c) < 1e-2) {
-      c = c_threshold(s, x, y);
-   }
-
-   if (c < 0 && r < 0) { // above threshold
-      const double w = std::sqrt(-c);
-      return 2 - std::log(s/q)
-         + (w - 0.5*(1 + d))*std::log(a)
-         + (w - 0.5*(1 - d))*std::log(b)
-         - 2*w*std::log(w - r);
-   } else if (c < 0) { // below pseudo-threshold, s < (sqrt(y) - sqrt(x))^2
-      return reb0_factorized(s, x, y, q);
-   }
-
-   // For x ~ y and small s the terms d*log(a) and d*log(b) below are
-   // large and nearly cancel, so combine all logarithms to log(y/q) and
-   // log(x/y).
-   if (x > 0.5*y) {
-      return 2 - std::log(y/q)
-         - 0.5*(1 + d)*std::log1p((x - y)/y)
-         - 2*omega(c, r);
-   }
-
-   return 2 - std::log(s/q)
-      - 0.5*(1 + d)*std::log(a)
-      - 0.5*(1 - d)*std::log(b)
-      - 2*omega(c, r);
+   return reb0_sorted(s, x, y, q);
 }
 
 } // namespace pv
