@@ -114,6 +114,34 @@ double reb0_equal(double s, double x, double q) noexcept
    return 2 - log_ratio(std::abs(e), q) + 2*xlogx_ratio(x, e);
 }
 
+/// Re[B0(s,0,y,q)] for y >= 0, see reb0_sorted for the general case
+double reb0_massless(double s, double y, double q) noexcept
+{
+   const double e = y - s;
+   const double ae = std::abs(e);
+
+   return ae < y ? 2 - log_ratio(y, q) + xlogx_ratio(e, y)
+                 : 2 - log_ratio(ae, q) + xlogx_ratio(y, e);
+}
+
+/**
+ * Re[B0(s,x,y,q)] for |s| <= 1e-5*y and y - x > 1e-2*y, expanded up to
+ * (including) O(s^2).
+ */
+double reb0_small_s(double s, double x, double y, double q) noexcept
+{
+   const double r = x/y;
+   const double t = s/y;
+   const double u = r*std::log(std::abs(r));
+   const double ih = 1/(1 - r);
+   const double ih2 = ih*ih;
+   const double f0 = 1 + u*ih;
+   const double f1 = (0.5*(1 + r) + u*ih)*ih2;
+   const double f2 = (1./6*(1 + r*(9 - r*(9 + r))) + (1 + r)*u)*ih2*ih2*ih;
+
+   return f0 + t*(f1 + t*f2) - log_ratio(y, q);
+}
+
 /**
  * Re[B0(s,x,y,q)] = -Integrate[log|D(z)/q|, {z,0,1}] with
  *
@@ -125,12 +153,20 @@ double reb0_equal(double s, double x, double q) noexcept
  */
 double reb0_sorted(double s, double x, double y, double q) noexcept
 {
+   if (x == 0) {
+      return reb0_massless(s, y, q);
+   }
+
    if (x == y) {
       return reb0_equal(s, x, q);
    }
 
-   if (y - x <= 1e-2*y && std::abs(s) <= 1e-2*y) {
-      return reb0_small((y - x)/y, s/y) - log_ratio(y, q);
+   if (std::abs(s) <= 1e-2*y) {
+      if (y - x <= 1e-2*y) {
+         return reb0_small((y - x)/y, s/y) - log_ratio(y, q);
+      } else if (std::abs(s) <= 1e-5*y) {
+         return reb0_small_s(s, x, y, q);
+      }
    }
 
    const double p = x + (y - s);
