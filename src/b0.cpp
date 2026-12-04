@@ -180,10 +180,16 @@ double reb0_sorted(double s, double x, double y, double q) noexcept
    // D(z) has no real zeros, (sqrt(y) - sqrt(x))^2 < s < (sqrt(y) + sqrt(x))^2
    if (l < 0) {
       const double w = std::sqrt(-l);
-      // avoid cancellations in log(x/y) and s + x - y
-      const bool x_near_y = x > 0.5*y;
-      const double lr = x_near_y ? std::log1p((x - y)/y) : std::log(x/y);
-      const double c = x_near_y ? s + (x - y) : x + (s - y);
+
+      // log(x/y), corrected for the rounding error of x/y
+      const double r = x/y;
+      const double lr = std::log(r) + std::fma(-r, y, x)/x;
+
+      // c = s + x - y, where u + du = s - y (exact)
+      const double u = s - y;
+      const double v = s - u;
+      const double du = (s - (u + v)) + (v - y);
+      const double c = (x + u) + du;
 
       return 2 - log_ratio(y, q) - (0.5*c*lr + w*std::atan2(w, p))/s;
    }
